@@ -5,3 +5,8 @@ spring:
     url: jdbc:postgresql://localhost:${POSTGRES_PORT:5432}/${POSTGRES_DB:loanlens}
     username: ${POSTGRES_USER:loanlens}
     password: ${POSTGRES_PASSWORD:loanlens}
+  jpa:
+    hibernate:
+      # Flyway owns the schema. Hibernate only checks that the entities match it,
+      # and fails startup if they don't.
+      ddl-auto: validate
