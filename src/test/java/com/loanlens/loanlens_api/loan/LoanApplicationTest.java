@@ -33,7 +33,7 @@ class LoanApplicationTest {
         LoanApplication application = newApplication();
 
         assertThatThrownBy(() -> application.transitionTo(LoanStatus.APPROVED))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(InvalidStatusTransitionException.class)
                 .hasMessageContaining("SUBMITTED")
                 .hasMessageContaining("APPROVED");
         assertThat(application.getStatus()).isEqualTo(LoanStatus.SUBMITTED);

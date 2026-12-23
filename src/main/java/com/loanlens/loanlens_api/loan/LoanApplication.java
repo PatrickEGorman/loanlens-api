@@ -89,13 +89,13 @@ public class LoanApplication {
     /**
      * Moves the application to {@code next}.
      *
-     * @throws IllegalStateException if {@link LoanStatus#canTransitionTo} does not allow the move
+     * @throws InvalidStatusTransitionException if {@link LoanStatus#canTransitionTo} does not
+     *     allow the move
      */
     public void transitionTo(LoanStatus next) {
         Objects.requireNonNull(next, "next");
         if (!status.canTransitionTo(next)) {
-            throw new IllegalStateException(
-                    "Cannot move loan application " + id + " from " + status + " to " + next);
+            throw new InvalidStatusTransitionException(id, status, next);
         }
         this.status = next;
     }
