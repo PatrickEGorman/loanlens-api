@@ -1,0 +1,166 @@
+# LoanLens API requests
+#
+# Runs every endpoint, including the error cases, against a running app. Open this file in
+# VS Code with the REST Client extension (humao.rest-client) and click "Send Request" above
+# each request, top to bottom: later requests use IDs returned by earlier ones.
+#
+# Start the app first:  ./mvnw spring-boot:run   (it also starts Postgres)
+#
+# Each request has an "# expect:" comment with the status it should return. REST Client
+# ignores these comments; they say what to look for.
+#
+# Requests 1 and 2 create two applications in your local database; the rest reuse them.
+
+@baseUrl = http://localhost:8080
+@api = {{baseUrl}}/api/loan-applications
+
+### 1. Create an application
+# expect: 201
+# @name created
+POST {{api}}
+Content-Type: application/json
+
+{
+  "applicantName": "Ada Lovelace",
+  "applicantEmail": "ada@example.com",
+  "amount": 25000.00,
+  "termMonths": 60,
+  "purpose": "HOME_IMPROVEMENT"
+}
+
+### 2. Create an application without the optional purpose
+# expect: 201
+# @name minimal
+POST {{api}}
+Content-Type: application/json
+
+{
+  "applicantName": "Grace Hopper",
+  "applicantEmail": "grace@example.com",
+  "amount": 1200.50,
+  "termMonths": 12
+}
+
+### 3. Get the application created in request 1
+# expect: 200
+GET {{api}}/{{created.response.body.$.id}}
+
+### 4. List applications (newest first, 20 per page)
+# expect: 200
+GET {{api}}
+
+### 5. List only SUBMITTED applications, 5 per page
+# expect: 200
+GET {{api}}?status=SUBMITTED&page=0&size=5
+
+### 6. List applications sorted by amount, largest first
+# expect: 200
+GET {{api}}?sort=amount,desc
+
+### 7. Start reviewing application 1: SUBMITTED -> UNDER_REVIEW
+# expect: 200
+PATCH {{api}}/{{created.response.body.$.id}}/status
+Content-Type: application/json
+
+{"status": "UNDER_REVIEW"}
+
+### 8. Approve application 1: UNDER_REVIEW -> APPROVED (a final status)
+# expect: 200
+PATCH {{api}}/{{created.response.body.$.id}}/status
+Content-Type: application/json
+
+{"status": "APPROVED"}
+
+### 9. Withdraw application 2: SUBMITTED -> WITHDRAWN (a final status)
+# expect: 200
+PATCH {{api}}/{{minimal.response.body.$.id}}/status
+Content-Type: application/json
+
+{"status": "WITHDRAWN"}
+
+### 10. Error: invalid fields (lists each one in "errors")
+# expect: 400
+POST {{api}}
+Content-Type: application/json
+
+{
+  "applicantName": "",
+  "applicantEmail": "not-an-email",
+  "amount": -100,
+  "termMonths": 0
+}
+
+### 11. Error: malformed JSON
+# expect: 400
+POST {{api}}
+Content-Type: application/json
+
+{"applicantName": "Ada"
+
+### 12. Error: unknown purpose value
+# expect: 400
+POST {{api}}
+Content-Type: application/json
+
+{
+  "applicantName": "Ada Lovelace",
+  "applicantEmail": "ada@example.com",
+  "amount": 25000.00,
+  "termMonths": 60,
+  "purpose": "VACATION"
+}
+
+### 13. Error: body that isn't JSON
+# expect: 415
+POST {{api}}
+Content-Type: text/plain
+
+hello
+
+### 14. Error: no application with this ID
+# expect: 404
+GET {{api}}/999999999
+
+### 15. Error: ID that isn't a number
+# expect: 400
+GET {{api}}/abc
+
+### 16. Error: unknown status filter
+# expect: 400
+GET {{api}}?status=PENDING
+
+### 17. Error: unknown sort property
+# expect: 400
+GET {{api}}?sort=nope
+
+### 18. Error: status change the current status doesn't allow (APPROVED is final)
+# expect: 409
+PATCH {{api}}/{{created.response.body.$.id}}/status
+Content-Type: application/json
+
+{"status": "SUBMITTED"}
+
+### 19. Error: status change without a status
+# expect: 400
+PATCH {{api}}/{{created.response.body.$.id}}/status
+Content-Type: application/json
+
+{}
+
+### 20. Error: unknown status value
+# expect: 400
+PATCH {{api}}/{{created.response.body.$.id}}/status
+Content-Type: application/json
+
+{"status": "PENDING"}
+
+### 21. Error: status change for an application that doesn't exist
+# expect: 404
+PATCH {{api}}/999999999/status
+Content-Type: application/json
+
+{"status": "UNDER_REVIEW"}
+
+### 22. Error: method not allowed (applications can't be deleted)
+# expect: 405
+DELETE {{api}}/{{created.response.body.$.id}}
