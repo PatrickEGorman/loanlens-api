@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -88,6 +89,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                 .map(v -> new FieldViolation(fieldName(v), v.getMessage()))
                 .toList();
         return invalidRequest(errors);
+    }
+
+    /** A {@code sort} parameter naming a property that doesn't exist. */
+    @ExceptionHandler(PropertyReferenceException.class)
+    public ProblemDetail handleUnknownSortProperty(PropertyReferenceException ex) {
+        return invalidRequest(List.of(new FieldViolation("sort",
+                "unknown property '" + ex.getPropertyName() + "'")));
     }
 
     // ---- 404 ----

@@ -10,3 +10,6 @@ spring:
       # Flyway owns the schema. Hibernate only checks that the entities match it,
       # and fails startup if they don't.
       ddl-auto: validate
+    # Controllers return response records, not lazily loaded entities, so the
+    # persistence context doesn't need to stay open while the response is written.
+    open-in-view: false
