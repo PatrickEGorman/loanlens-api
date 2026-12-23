@@ -1,0 +1,536 @@
+openapi: "3.2.0"
+info:
+  version: "1.0.0"
+  title: LoanLens API
+  description: |
+    Create loan applications, look them up, list them, and move them through their
+    review lifecycle.
+
+    **Status lifecycle.** Every application starts in `SUBMITTED` and can only move along
+    these paths:
+
+    | From | Can move to |
+    | --- | --- |
+    | `SUBMITTED` | `UNDER_REVIEW`, `WITHDRAWN` |
+    | `UNDER_REVIEW` | `APPROVED`, `REJECTED`, `WITHDRAWN` |
+    | `APPROVED`, `REJECTED`, `WITHDRAWN` | nothing; these are final |
+
+    Each application in a response lists its valid next moves in `allowedNextStatuses`.
+
+    **Errors** are returned as RFC 9457 problem details (`application/problem+json`).
+
+    **Authentication:** none. The API does not authenticate or authorize requests yet.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development (`./mvnw spring-boot:run`)
+
+tags:
+  - name: Loan applications
+
+paths:
+  /api/loan-applications:
+    post:
+      tags: [Loan applications]
+      operationId: createLoanApplication
+      summary: Create a loan application
+      description: Creates an application in status `SUBMITTED`. Each call creates a new application; the request is not idempotent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewLoanApplication"
+            examples:
+              homeImprovement:
+                summary: A complete application
+                value:
+                  applicantName: Ada Lovelace
+                  applicantEmail: ada@example.com
+                  amount: 25000.00
+                  termMonths: 60
+                  purpose: HOME_IMPROVEMENT
+      responses:
+        "201":
+          description: The application was created.
+          headers:
+            Location:
+              description: URL of the new application.
+              schema:
+                type: string
+                format: uri
+              example: http://localhost:8080/api/loan-applications/1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoanApplication"
+              examples:
+                submitted:
+                  $ref: "#/components/examples/SubmittedApplication"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+    get:
+      tags: [Loan applications]
+      operationId: listLoanApplications
+      summary: List loan applications
+      description: |
+        Returns one page of applications, newest first by default.
+
+        Out-of-range paging values are adjusted rather than rejected: a negative `page` is
+        treated as `0`, a `size` below 1 falls back to the default, and a `size` above 2000 is
+        capped at 2000.
+      parameters:
+        - name: status
+          in: query
+          description: Only return applications in this status. Omit to return all statuses.
+          required: false
+          schema:
+            $ref: "#/components/schemas/LoanStatus"
+        - name: page
+          in: query
+          description: Page number, counting from 0.
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          description: Applications per page.
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 2000
+            default: 20
+        - name: sort
+          in: query
+          description: |
+            A property and optional direction, `property[,asc|desc]`, for example
+            `amount,desc`. Repeat the parameter to sort by more than one property. Sortable
+            properties: `id`, `applicantName`, `applicantEmail`, `amount`, `termMonths`,
+            `purpose`, `status`, `createdAt`, `updatedAt`. An unknown property returns 400.
+          required: false
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+            default: ["createdAt,desc"]
+          example: ["amount,desc"]
+      responses:
+        "200":
+          description: One page of applications.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoanApplicationPage"
+              examples:
+                underReview:
+                  summary: "Filtered by `status=UNDER_REVIEW`"
+                  value:
+                    content:
+                      - id: 1
+                        applicantName: Ada Lovelace
+                        applicantEmail: ada@example.com
+                        amount: 25000.00
+                        termMonths: 60
+                        purpose: HOME_IMPROVEMENT
+                        status: UNDER_REVIEW
+                        allowedNextStatuses: [APPROVED, REJECTED, WITHDRAWN]
+                        createdAt: "2026-12-23T09:30:45.224744Z"
+                        updatedAt: "2026-12-23T09:30:45.623583Z"
+                        version: 1
+                    page: 0
+                    size: 20
+                    totalElements: 1
+                    totalPages: 1
+        "400":
+          description: An unknown `status` value or `sort` property.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+              examples:
+                unknownSortProperty:
+                  summary: "`sort=nope`"
+                  value:
+                    title: Invalid request
+                    status: 400
+                    detail: The request has invalid fields.
+                    errors:
+                      - field: sort
+                        message: unknown property 'nope'
+
+  /api/loan-applications/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ApplicationId"
+    get:
+      tags: [Loan applications]
+      operationId: getLoanApplication
+      summary: Get a loan application
+      responses:
+        "200":
+          description: The application.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoanApplication"
+              examples:
+                submitted:
+                  $ref: "#/components/examples/SubmittedApplication"
+        "400":
+          description: The ID is not a number.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/loan-applications/{id}/status:
+    parameters:
+      - $ref: "#/components/parameters/ApplicationId"
+    patch:
+      tags: [Loan applications]
+      operationId: changeLoanApplicationStatus
+      summary: Change an application's status
+      description: |
+        Moves the application to a new status, if its current status allows it (see the
+        lifecycle above). Returns the updated application, with a new `status`,
+        `allowedNextStatuses`, `updatedAt` and `version`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeStatusRequest"
+            examples:
+              startReview:
+                value:
+                  status: UNDER_REVIEW
+      responses:
+        "200":
+          description: The updated application.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoanApplication"
+              examples:
+                underReview:
+                  value:
+                    id: 1
+                    applicantName: Ada Lovelace
+                    applicantEmail: ada@example.com
+                    amount: 25000.00
+                    termMonths: 60
+                    purpose: HOME_IMPROVEMENT
+                    status: UNDER_REVIEW
+                    allowedNextStatuses: [APPROVED, REJECTED, WITHDRAWN]
+                    createdAt: "2026-12-23T09:30:45.224744Z"
+                    updatedAt: "2026-12-23T09:30:45.623583Z"
+                    version: 1
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            The change was not applied. Either the current status doesn't allow it
+            (`Invalid status transition`), or another request changed the same application at
+            the same moment (`Concurrent modification`). After a concurrent modification, get
+            the application again and retry if the change still makes sense.
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/InvalidTransitionProblem"
+                  - $ref: "#/components/schemas/Problem"
+              examples:
+                invalidTransition:
+                  summary: Moving an application under review back to SUBMITTED
+                  value:
+                    title: Invalid status transition
+                    status: 409
+                    detail: A loan application in status UNDER_REVIEW cannot move to SUBMITTED.
+                    applicationId: 1
+                    currentStatus: UNDER_REVIEW
+                    requestedStatus: SUBMITTED
+                    allowedStatuses: [APPROVED, REJECTED, WITHDRAWN]
+                concurrentModification:
+                  summary: Another request changed the application first
+                  value:
+                    title: Concurrent modification
+                    status: 409
+                    detail: The loan application was changed by another request. Reload it and try again.
+
+components:
+  parameters:
+    ApplicationId:
+      name: id
+      in: path
+      description: The application's ID.
+      required: true
+      schema:
+        type: integer
+        format: int64
+      example: 1
+
+  schemas:
+    LoanStatus:
+      description: Where the application is in its review lifecycle.
+      type: string
+      enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, WITHDRAWN]
+
+    LoanPurpose:
+      description: What the applicant intends to use the loan for.
+      type: string
+      enum:
+        - HOME_PURCHASE
+        - HOME_IMPROVEMENT
+        - REFINANCE
+        - DEBT_CONSOLIDATION
+        - AUTO
+        - EDUCATION
+        - MEDICAL
+        - BUSINESS
+        - PERSONAL
+        - OTHER
+
+    Amount:
+      description: The loan amount, with at most 2 decimal places.
+      type: number
+      exclusiveMinimum: 0
+      maximum: 9999999999999.99
+      multipleOf: 0.01
+
+    NewLoanApplication:
+      type: object
+      required: [applicantName, applicantEmail, amount, termMonths]
+      properties:
+        applicantName:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Must contain at least one non-whitespace character.
+        applicantEmail:
+          type: string
+          format: email
+          maxLength: 320
+        amount:
+          $ref: "#/components/schemas/Amount"
+        termMonths:
+          description: Length of the loan in months.
+          type: integer
+          format: int32
+          minimum: 1
+        purpose:
+          $ref: "#/components/schemas/LoanPurpose"
+
+    ChangeStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: "#/components/schemas/LoanStatus"
+
+    LoanApplication:
+      type: object
+      required:
+        - id
+        - applicantName
+        - applicantEmail
+        - amount
+        - termMonths
+        - status
+        - allowedNextStatuses
+        - createdAt
+        - updatedAt
+        - version
+      properties:
+        id:
+          type: integer
+          format: int64
+        applicantName:
+          type: string
+        applicantEmail:
+          type: string
+          format: email
+        amount:
+          $ref: "#/components/schemas/Amount"
+        termMonths:
+          type: integer
+          format: int32
+        purpose:
+          description: "`null` when the application was created without a purpose."
+          oneOf:
+            - $ref: "#/components/schemas/LoanPurpose"
+            - type: "null"
+        status:
+          $ref: "#/components/schemas/LoanStatus"
+        allowedNextStatuses:
+          description: The statuses this application can move to next. Empty once the status is final.
+          type: array
+          items:
+            $ref: "#/components/schemas/LoanStatus"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        version:
+          description: Starts at 0 and increases by 1 on every change.
+          type: integer
+          format: int64
+
+    LoanApplicationPage:
+      type: object
+      required: [content, page, size, totalElements, totalPages]
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/LoanApplication"
+        page:
+          description: This page's number, counting from 0.
+          type: integer
+          format: int32
+        size:
+          description: The page size that was used.
+          type: integer
+          format: int32
+        totalElements:
+          description: Number of matching applications across all pages.
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+
+    Problem:
+      description: An RFC 9457 problem detail.
+      type: object
+      required: [title, status]
+      properties:
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        detail:
+          type: string
+        type:
+          type: string
+          format: uri-reference
+        instance:
+          type: string
+          format: uri-reference
+
+    ValidationProblem:
+      description: A 400 problem. `errors` lists each invalid field when specific fields are wrong; it is absent for malformed JSON or unknown enum values in the body.
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          properties:
+            errors:
+              type: array
+              items:
+                type: object
+                required: [field, message]
+                properties:
+                  field:
+                    description: The field or parameter name, for example `applicantEmail` or `sort`.
+                    type: string
+                  message:
+                    type: string
+
+    NotFoundProblem:
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          required: [applicationId]
+          properties:
+            applicationId:
+              type: integer
+              format: int64
+
+    InvalidTransitionProblem:
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          required: [applicationId, currentStatus, requestedStatus, allowedStatuses]
+          properties:
+            applicationId:
+              type: integer
+              format: int64
+            currentStatus:
+              $ref: "#/components/schemas/LoanStatus"
+            requestedStatus:
+              $ref: "#/components/schemas/LoanStatus"
+            allowedStatuses:
+              type: array
+              items:
+                $ref: "#/components/schemas/LoanStatus"
+
+  examples:
+    SubmittedApplication:
+      summary: A newly created application
+      value:
+        id: 1
+        applicantName: Ada Lovelace
+        applicantEmail: ada@example.com
+        amount: 25000.00
+        termMonths: 60
+        purpose: HOME_IMPROVEMENT
+        status: SUBMITTED
+        allowedNextStatuses: [UNDER_REVIEW, WITHDRAWN]
+        createdAt: "2026-12-23T09:30:45.224744Z"
+        updatedAt: "2026-12-23T09:30:45.224744Z"
+        version: 0
+
+  responses:
+    BadRequest:
+      description: The request is invalid. See `errors` for the fields at fault.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ValidationProblem"
+          examples:
+            invalidFields:
+              summary: Several invalid fields
+              value:
+                title: Invalid request
+                status: 400
+                detail: The request has invalid fields.
+                errors:
+                  - field: amount
+                    message: must be greater than 0
+                  - field: applicantEmail
+                    message: must be a well-formed email address
+                  - field: applicantName
+                    message: must not be blank
+            malformedJson:
+              summary: Malformed JSON or an unknown enum value
+              value:
+                title: Bad Request
+                status: 400
+                detail: Failed to read request
+
+    NotFound:
+      description: No application has this ID.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/NotFoundProblem"
+          examples:
+            notFound:
+              value:
+                title: Loan application not found
+                status: 404
+                detail: Loan application 999999 not found
+                applicationId: 999999
