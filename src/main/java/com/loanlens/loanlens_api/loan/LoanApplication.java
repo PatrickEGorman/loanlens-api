@@ -8,6 +8,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -23,7 +24,7 @@ import org.hibernate.annotations.UpdateTimestamp;
 /**
  * A loan application, mapped to the {@code loan_application} table.
  *
- * <p>The schema is owned by Flyway (V1, V2). Column definitions and validation constraints here
+ * <p>The schema is owned by Flyway (V1 to V3). Column definitions and validation constraints here
  * mirror the table's types and CHECK constraints; Hibernate validates the mapping at startup.
  */
 @Entity
@@ -72,6 +73,15 @@ public class LoanApplication {
     @UpdateTimestamp
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    /**
+     * Optimistic-locking version, managed by Hibernate: incremented on every update. Saving an
+     * entity whose row has been updated by someone else since it was loaded fails with an
+     * optimistic locking exception instead of overwriting their change.
+     */
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     /** For JPA only. */
     protected LoanApplication() {
@@ -155,6 +165,10 @@ public class LoanApplication {
 
     public Instant getUpdatedAt() {
         return updatedAt;
+    }
+
+    public Long getVersion() {
+        return version;
     }
 
     // Equality by ID, the usual pattern for entities with generated IDs: a new, unsaved
