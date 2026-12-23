@@ -49,7 +49,42 @@ The application config is in [src/main/resources/application.yaml](src/main/reso
 
 ## Database migrations
 
-Flyway runs migrations automatically when the app starts. Add new migrations to `src/main/resources/db/migration` with names like `V1__create_loans.sql`.
+Migrations live in `src/main/resources/db/migration`. Flyway applies any pending ones automatically when the app starts, so there is no separate command to run.
+
+### Running migrations
+
+Start the app:
+
+```bash
+./mvnw spring-boot:run
+```
+
+This starts the Postgres container if it isn't running, then applies every migration that hasn't been applied yet. The startup log shows lines like `Migrating schema "public" to version "1 - init"`, or `Schema "public" is up to date` if there was nothing to do.
+
+To see which migrations have been applied:
+
+```bash
+docker exec -it loanlens-postgres psql -U loanlens -d loanlens \
+  -c "SELECT version, description, success, installed_on FROM flyway_schema_history ORDER BY installed_rank;"
+```
+
+### Adding a migration
+
+1. Create a file in `src/main/resources/db/migration` named `V<next number>__<description>.sql`, for example `V2__add_credit_score.sql`. Use two underscores between the version and the description.
+2. Restart the app, and Flyway applies it.
+
+Never edit a migration after it has been applied. Flyway stores a checksum of each applied file and refuses to start if one changes. Make the change in a new migration instead.
+
+### Starting over locally
+
+To wipe the local database and re-run every migration from scratch, remove the Docker volume, then start the app again:
+
+```bash
+docker compose down -v
+./mvnw spring-boot:run
+```
+
+This deletes all local data.
 
 ## Health check
 
